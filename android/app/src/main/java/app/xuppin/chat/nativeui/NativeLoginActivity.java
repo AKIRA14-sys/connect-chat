@@ -5,6 +5,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -12,19 +14,28 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /**
- * Stage 5 – First native Login screen for XUPPIN.
- * Pure Android Views only. No WebView. No HTML.
- * Does not replace MainActivity (Capacitor) yet.
+ * Stage 6 – Native Login screen connected to real Supabase Auth.
+ * Pure Android Views + pure Java HTTP call. No WebView.
  */
 public class NativeLoginActivity extends Activity {
 
     private EditText emailInput;
     private EditText passwordInput;
+    private Button loginBtn;
+    private ProgressBar progressBar;
+    private TextView statusText;
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,20 +103,19 @@ public class NativeLoginActivity extends Activity {
         card.addView(heading);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("This is the first native login screen.\nAuthentication will be connected in a later stage.");
+        subtitle.setText("Native login connected to Supabase");
         subtitle.setTextColor(textSecondary);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         subtitle.setPadding(0, dp(8), 0, dp(24));
         card.addView(subtitle);
 
-        // Email label
+        // Email
         TextView emailLabel = new TextView(this);
         emailLabel.setText("Email");
         emailLabel.setTextColor(textSecondary);
         emailLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         card.addView(emailLabel);
 
-        // Email input
         emailInput = new EditText(this);
         emailInput.setHint("you@example.com");
         emailInput.setHintTextColor(Color.parseColor("#64748B"));
@@ -129,14 +139,13 @@ public class NativeLoginActivity extends Activity {
         emailInput.setLayoutParams(inputParams);
         card.addView(emailInput);
 
-        // Password label
+        // Password
         TextView passwordLabel = new TextView(this);
         passwordLabel.setText("Password");
         passwordLabel.setTextColor(textSecondary);
         passwordLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         card.addView(passwordLabel);
 
-        // Password input
         passwordInput = new EditText(this);
         passwordInput.setHint("••••••••");
         passwordInput.setHintTextColor(Color.parseColor("#64748B"));
@@ -151,12 +160,31 @@ public class NativeLoginActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
         passParams.topMargin = dp(6);
-        passParams.bottomMargin = dp(28);
+        passParams.bottomMargin = dp(20);
         passwordInput.setLayoutParams(passParams);
         card.addView(passwordInput);
 
+        // Progress
+        progressBar = new ProgressBar(this);
+        progressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+                dp(36), dp(36)
+        );
+        progressParams.gravity = Gravity.CENTER_HORIZONTAL;
+        progressParams.bottomMargin = dp(12);
+        progressBar.setLayoutParams(progressParams);
+        card.addView(progressBar);
+
+        // Status text
+        statusText = new TextView(this);
+        statusText.setTextColor(softCyan);
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        statusText.setGravity(Gravity.CENTER);
+        statusText.setPadding(0, 0, 0, dp(12));
+        card.addView(statusText);
+
         // Login button
-        Button loginBtn = new Button(this);
+        loginBtn = new Button(this);
         loginBtn.setText("Sign in");
         loginBtn.setTextColor(Color.WHITE);
         loginBtn.setAllCaps(false);
@@ -176,22 +204,7 @@ public class NativeLoginActivity extends Activity {
         loginBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String email = emailInput.getText().toString().trim();
-                String password = passwordInput.getText().toString();
-
-                if (email.isEmpty() || !email.contains("@")) {
-                    Toast.makeText(NativeLoginActivity.this, "Enter a valid email", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (password.length() < 6) {
-                    Toast.makeText(NativeLoginActivity.this, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-
-                // Stage 5: only UI validation for now
-                // Real Supabase login will be connected in a later stage
-                Toast.makeText(NativeLoginActivity.this,
-                        "Native login UI is working\n(Auth connection comes later)", Toast.LENGTH_LONG).show();
+                attemptLogin();
             }
         });
 
@@ -199,7 +212,7 @@ public class NativeLoginActivity extends Activity {
         root.addView(card);
 
         TextView footer = new TextView(this);
-        footer.setText("XUPPIN · Stage 5 · Native Login Screen");
+        footer.setText("XUPPIN · Stage 6 · Native Supabase Login");
         footer.setTextColor(Color.parseColor("#64748B"));
         footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         footer.setGravity(Gravity.CENTER);
@@ -210,7 +223,61 @@ public class NativeLoginActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void attemptLogin() {
+        final String email = emailInput.getText().toString().trim();
+        final String password = passwordInput.getText().toString();
+
+        if (email.isEmpty() || !email.contains("@")) {
+            Toast.makeText(this, "Enter a valid email", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (password.length() < 6) {
+            Toast.makeText(this, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        setLoading(true);
+        statusText.setText("Signing in...");
+
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                final SupabaseAuth.AuthResult result = SupabaseAuth.signInWithPassword(email, password);
+
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        setLoading(false);
+                        if (result.success) {
+                            statusText.setText("Signed in as " + result.email);
+                            Toast.makeText(NativeLoginActivity.this,
+                                    "Login successful", Toast.LENGTH_LONG).show();
+                            // Next stages will navigate to native home / chats
+                        } else {
+                            statusText.setText(result.message);
+                            Toast.makeText(NativeLoginActivity.this,
+                                    result.message, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void setLoading(boolean loading) {
+        progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
+        loginBtn.setEnabled(!loading);
+        emailInput.setEnabled(!loading);
+        passwordInput.setEnabled(!loading);
+    }
+
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
     }
 }
