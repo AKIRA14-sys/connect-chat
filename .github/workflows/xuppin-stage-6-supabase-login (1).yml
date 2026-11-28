@@ -1,0 +1,568 @@
+name: XUPPIN - Stage 6 Connect Native Login to Supabase
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: xuppin-stage-6-supabase-login
+  cancel-in-progress: false
+
+jobs:
+  stage-6-supabase-login:
+    name: Connect native login to Supabase
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Create SupabaseConfig helper
+        shell: bash
+        run: |
+          mkdir -p android/app/src/main/java/app/xuppin/chat/nativeui
+
+          cat > android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseConfig.java << 'JAVA'
+          package app.xuppin.chat.nativeui;
+
+          /**
+           * Stage 6 – Supabase configuration for native Android.
+           * Uses the correct XUPPIN Supabase project provided by the owner.
+           */
+          public final class SupabaseConfig {
+
+              public static final String SUPABASE_URL = "https://yvhduiyzhxdscixqqviq.supabase.co";
+              public static final String SUPABASE_ANON_KEY = "sb_publishable_MFxySH1TMwWtg5qJLol9FQ_s141eEeO";
+
+              private SupabaseConfig() {
+                  // no instances
+              }
+          }
+          JAVA
+
+          echo "SupabaseConfig created with correct credentials."
+
+      - name: Create SupabaseAuth helper (pure Java)
+        shell: bash
+        run: |
+          cat > android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseAuth.java << 'JAVA'
+          package app.xuppin.chat.nativeui;
+
+          import org.json.JSONObject;
+
+          import java.io.BufferedReader;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+
+          /**
+           * Stage 6 – Simple pure-Java helper to call Supabase Auth.
+           * Uses the official Supabase REST API (no Kotlin required yet).
+           */
+          public final class SupabaseAuth {
+
+              public static class AuthResult {
+                  public final boolean success;
+                  public final String message;
+                  public final String accessToken;
+                  public final String userId;
+                  public final String email;
+
+                  public AuthResult(boolean success, String message, String accessToken, String userId, String email) {
+                      this.success = success;
+                      this.message = message;
+                      this.accessToken = accessToken;
+                      this.userId = userId;
+                      this.email = email;
+                  }
+              }
+
+              /**
+               * Sign in with email + password using Supabase Auth REST API.
+               * Must be called from a background thread.
+               */
+              public static AuthResult signInWithPassword(String email, String password) {
+                  HttpURLConnection connection = null;
+                  try {
+                      URL url = new URL(SupabaseConfig.SUPABASE_URL + "/auth/v1/token?grant_type=password");
+                      connection = (HttpURLConnection) url.openConnection();
+                      connection.setRequestMethod("POST");
+                      connection.setConnectTimeout(15000);
+                      connection.setReadTimeout(15000);
+                      connection.setDoOutput(true);
+                      connection.setRequestProperty("Content-Type", "application/json");
+                      connection.setRequestProperty("apikey", SupabaseConfig.SUPABASE_ANON_KEY);
+                      connection.setRequestProperty("Authorization", "Bearer " + SupabaseConfig.SUPABASE_ANON_KEY);
+
+                      JSONObject body = new JSONObject();
+                      body.put("email", email);
+                      body.put("password", password);
+
+                      byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+                      connection.setFixedLengthStreamingMode(payload.length);
+
+                      OutputStream os = connection.getOutputStream();
+                      os.write(payload);
+                      os.flush();
+                      os.close();
+
+                      int code = connection.getResponseCode();
+                      InputStream stream = (code >= 200 && code < 300)
+                              ? connection.getInputStream()
+                              : connection.getErrorStream();
+
+                      String response = readStream(stream);
+
+                      if (code >= 200 && code < 300) {
+                          JSONObject json = new JSONObject(response);
+                          String accessToken = json.optString("access_token", null);
+                          JSONObject user = json.optJSONObject("user");
+                          String userId = user != null ? user.optString("id", null) : null;
+                          String userEmail = user != null ? user.optString("email", email) : email;
+
+                          return new AuthResult(true, "Signed in successfully", accessToken, userId, userEmail);
+                      } else {
+                          String errorMessage = "Login failed";
+                          try {
+                              JSONObject err = new JSONObject(response);
+                              if (err.has("error_description")) {
+                                  errorMessage = err.getString("error_description");
+                              } else if (err.has("msg")) {
+                                  errorMessage = err.getString("msg");
+                              } else if (err.has("error")) {
+                                  errorMessage = err.getString("error");
+                              } else if (err.has("message")) {
+                                  errorMessage = err.getString("message");
+                              }
+                          } catch (Exception ignored) {
+                              // keep default message
+                          }
+                          return new AuthResult(false, errorMessage, null, null, null);
+                      }
+                  } catch (Exception e) {
+                      return new AuthResult(false, "Network error: " + e.getMessage(), null, null, null);
+                  } finally {
+                      if (connection != null) {
+                          connection.disconnect();
+                      }
+                  }
+              }
+
+              private static String readStream(InputStream stream) throws Exception {
+                  if (stream == null) return "";
+                  BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+                  StringBuilder sb = new StringBuilder();
+                  String line;
+                  while ((line = reader.readLine()) != null) {
+                      sb.append(line);
+                  }
+                  reader.close();
+                  return sb.toString();
+              }
+
+              private SupabaseAuth() {
+                  // no instances
+              }
+          }
+          JAVA
+
+          echo "SupabaseAuth helper created."
+
+      - name: Update NativeLoginActivity to use real Supabase login
+        shell: bash
+        run: |
+          cat > android/app/src/main/java/app/xuppin/chat/nativeui/NativeLoginActivity.java << 'JAVA'
+          package app.xuppin.chat.nativeui;
+
+          import android.app.Activity;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.text.InputType;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ProgressBar;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          /**
+           * Stage 6 – Native Login screen connected to real Supabase Auth.
+           * Pure Android Views + pure Java HTTP call. No WebView.
+           */
+          public class NativeLoginActivity extends Activity {
+
+              private EditText emailInput;
+              private EditText passwordInput;
+              private Button loginBtn;
+              private ProgressBar progressBar;
+              private TextView statusText;
+
+              private final ExecutorService executor = Executors.newSingleThreadExecutor();
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  int bgColor = Color.parseColor("#0B1220");
+                  int cardColor = Color.parseColor("#111827");
+                  int cyan = Color.parseColor("#22D3EE");
+                  int softCyan = Color.parseColor("#67E8F9");
+                  int textPrimary = Color.parseColor("#F0F9FF");
+                  int textSecondary = Color.parseColor("#94A3B8");
+                  int inputBg = Color.parseColor("#0F172A");
+                  int buttonColor = Color.parseColor("#0EA5E9");
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+                  scroll.setBackgroundColor(bgColor);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER_HORIZONTAL);
+                  root.setPadding(dp(24), dp(48), dp(24), dp(48));
+                  root.setBackgroundColor(bgColor);
+
+                  // Brand
+                  TextView brand = new TextView(this);
+                  brand.setText("XUPPIN");
+                  brand.setTextColor(cyan);
+                  brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+                  brand.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+                  brand.setLetterSpacing(0.18f);
+                  brand.setGravity(Gravity.CENTER);
+                  root.addView(brand);
+
+                  TextView tagline = new TextView(this);
+                  tagline.setText("Sign in to continue");
+                  tagline.setTextColor(softCyan);
+                  tagline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  tagline.setGravity(Gravity.CENTER);
+                  tagline.setPadding(0, dp(8), 0, dp(36));
+                  root.addView(tagline);
+
+                  // Card
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setPadding(dp(24), dp(28), dp(24), dp(28));
+
+                  GradientDrawable cardBg = new GradientDrawable();
+                  cardBg.setColor(cardColor);
+                  cardBg.setCornerRadius(dp(22));
+                  cardBg.setStroke(dp(1), Color.parseColor("#1E3A5F"));
+                  card.setBackground(cardBg);
+
+                  LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  card.setLayoutParams(cardParams);
+
+                  TextView heading = new TextView(this);
+                  heading.setText("Welcome back");
+                  heading.setTextColor(textPrimary);
+                  heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+                  heading.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+                  card.addView(heading);
+
+                  TextView subtitle = new TextView(this);
+                  subtitle.setText("Native login connected to Supabase");
+                  subtitle.setTextColor(textSecondary);
+                  subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  subtitle.setPadding(0, dp(8), 0, dp(24));
+                  card.addView(subtitle);
+
+                  // Email
+                  TextView emailLabel = new TextView(this);
+                  emailLabel.setText("Email");
+                  emailLabel.setTextColor(textSecondary);
+                  emailLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  card.addView(emailLabel);
+
+                  emailInput = new EditText(this);
+                  emailInput.setHint("you@example.com");
+                  emailInput.setHintTextColor(Color.parseColor("#64748B"));
+                  emailInput.setTextColor(textPrimary);
+                  emailInput.setInputType(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+                  emailInput.setPadding(dp(16), dp(14), dp(16), dp(14));
+                  emailInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+
+                  GradientDrawable inputBgDrawable = new GradientDrawable();
+                  inputBgDrawable.setColor(inputBg);
+                  inputBgDrawable.setCornerRadius(dp(12));
+                  inputBgDrawable.setStroke(dp(1), Color.parseColor("#1E3A5F"));
+                  emailInput.setBackground(inputBgDrawable);
+
+                  LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  inputParams.topMargin = dp(6);
+                  inputParams.bottomMargin = dp(16);
+                  emailInput.setLayoutParams(inputParams);
+                  card.addView(emailInput);
+
+                  // Password
+                  TextView passwordLabel = new TextView(this);
+                  passwordLabel.setText("Password");
+                  passwordLabel.setTextColor(textSecondary);
+                  passwordLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  card.addView(passwordLabel);
+
+                  passwordInput = new EditText(this);
+                  passwordInput.setHint("••••••••");
+                  passwordInput.setHintTextColor(Color.parseColor("#64748B"));
+                  passwordInput.setTextColor(textPrimary);
+                  passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  passwordInput.setPadding(dp(16), dp(14), dp(16), dp(14));
+                  passwordInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  passwordInput.setBackground(inputBgDrawable.getConstantState().newDrawable());
+
+                  LinearLayout.LayoutParams passParams = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  passParams.topMargin = dp(6);
+                  passParams.bottomMargin = dp(20);
+                  passwordInput.setLayoutParams(passParams);
+                  card.addView(passwordInput);
+
+                  // Progress
+                  progressBar = new ProgressBar(this);
+                  progressBar.setVisibility(View.GONE);
+                  LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+                          dp(36), dp(36)
+                  );
+                  progressParams.gravity = Gravity.CENTER_HORIZONTAL;
+                  progressParams.bottomMargin = dp(12);
+                  progressBar.setLayoutParams(progressParams);
+                  card.addView(progressBar);
+
+                  // Status text
+                  statusText = new TextView(this);
+                  statusText.setTextColor(softCyan);
+                  statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  statusText.setGravity(Gravity.CENTER);
+                  statusText.setPadding(0, 0, 0, dp(12));
+                  card.addView(statusText);
+
+                  // Login button
+                  loginBtn = new Button(this);
+                  loginBtn.setText("Sign in");
+                  loginBtn.setTextColor(Color.WHITE);
+                  loginBtn.setAllCaps(false);
+                  loginBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+
+                  GradientDrawable btnBg = new GradientDrawable();
+                  btnBg.setColor(buttonColor);
+                  btnBg.setCornerRadius(dp(14));
+                  loginBtn.setBackground(btnBg);
+
+                  LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(52)
+                  );
+                  loginBtn.setLayoutParams(btnParams);
+
+                  loginBtn.setOnClickListener(new View.OnClickListener() {
+                      @Override
+                      public void onClick(View v) {
+                          attemptLogin();
+                      }
+                  });
+
+                  card.addView(loginBtn);
+                  root.addView(card);
+
+                  TextView footer = new TextView(this);
+                  footer.setText("XUPPIN · Stage 6 · Native Supabase Login");
+                  footer.setTextColor(Color.parseColor("#64748B"));
+                  footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                  footer.setGravity(Gravity.CENTER);
+                  footer.setPadding(0, dp(40), 0, 0);
+                  root.addView(footer);
+
+                  scroll.addView(root);
+                  setContentView(scroll);
+              }
+
+              private void attemptLogin() {
+                  final String email = emailInput.getText().toString().trim();
+                  final String password = passwordInput.getText().toString();
+
+                  if (email.isEmpty() || !email.contains("@")) {
+                      Toast.makeText(this, "Enter a valid email", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+                  if (password.length() < 6) {
+                      Toast.makeText(this, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+
+                  setLoading(true);
+                  statusText.setText("Signing in...");
+
+                  executor.execute(new Runnable() {
+                      @Override
+                      public void run() {
+                          final SupabaseAuth.AuthResult result = SupabaseAuth.signInWithPassword(email, password);
+
+                          mainHandler.post(new Runnable() {
+                              @Override
+                              public void run() {
+                                  setLoading(false);
+                                  if (result.success) {
+                                      statusText.setText("Signed in as " + result.email);
+                                      Toast.makeText(NativeLoginActivity.this,
+                                              "Login successful", Toast.LENGTH_LONG).show();
+                                      // Next stages will navigate to native home / chats
+                                  } else {
+                                      statusText.setText(result.message);
+                                      Toast.makeText(NativeLoginActivity.this,
+                                              result.message, Toast.LENGTH_LONG).show();
+                                  }
+                              }
+                          });
+                      }
+                  });
+              }
+
+              private void setLoading(boolean loading) {
+                  progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
+                  loginBtn.setEnabled(!loading);
+                  emailInput.setEnabled(!loading);
+                  passwordInput.setEnabled(!loading);
+              }
+
+              private int dp(int value) {
+                  return Math.round(value * getResources().getDisplayMetrics().density);
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  executor.shutdownNow();
+              }
+          }
+          JAVA
+
+          echo "NativeLoginActivity updated with real Supabase login."
+
+      - name: Ensure activities are registered in AndroidManifest
+        shell: bash
+        run: |
+          python3 << 'PY'
+          from pathlib import Path
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+
+          changed = False
+
+          if "NativeLoginActivity" not in text:
+              activity = '''
+                  <!-- Stage 6: native Login screen connected to Supabase -->
+                  <activity
+                      android:name=".nativeui.NativeLoginActivity"
+                      android:exported="false"
+                      android:label="XUPPIN Login"
+                      android:theme="@style/AppTheme"
+                      android:windowSoftInputMode="adjustResize" />
+          '''
+              text = text.replace("</application>", activity + "\n    </application>", 1)
+              changed = True
+              print("Registered NativeLoginActivity.")
+          else:
+              print("NativeLoginActivity already registered.")
+
+          if "NativeFoundationActivity" not in text:
+              activity = '''
+                  <activity
+                      android:name=".nativeui.NativeFoundationActivity"
+                      android:exported="false"
+                      android:label="XUPPIN Native Foundation"
+                      android:theme="@style/AppTheme" />
+          '''
+              text = text.replace("</application>", activity + "\n    </application>", 1)
+              changed = True
+              print("Registered NativeFoundationActivity.")
+
+          if changed:
+              manifest.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Validate changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Checking new files..."
+          test -f android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseConfig.java
+          test -f android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseAuth.java
+          test -f android/app/src/main/java/app/xuppin/chat/nativeui/NativeLoginActivity.java
+
+          grep -q "signInWithPassword" android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseAuth.java
+          grep -q "SupabaseAuth.signInWithPassword" android/app/src/main/java/app/xuppin/chat/nativeui/NativeLoginActivity.java
+          grep -q "yvhduiyzhxdscixqqviq.supabase.co" android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseConfig.java
+          grep -q "sb_publishable_MFxySH1TMwWtg5qJLol9FQ_s141eEeO" android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseConfig.java
+
+          echo "Checking MainActivity is still Capacitor..."
+          grep -q "extends BridgeActivity" android/app/src/main/java/app/xuppin/chat/MainActivity.java
+
+          echo "All Stage 6 validations passed."
+
+      - name: Create draft pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "feat(android): connect native login to Supabase (Stage 6)"
+          title: "feat(android): Stage 6 – Connect Native Login to Supabase"
+          body: |
+            ## Stage 6 – Connect Native Login to Supabase
+
+            ### What was added
+            - `SupabaseConfig.java` – holds the correct Supabase URL + anon key
+            - `SupabaseAuth.java` – pure Java helper that calls Supabase Auth REST API
+            - Updated `NativeLoginActivity` – now performs real sign-in with email + password
+
+            ### Supabase project used
+            - URL: `https://yvhduiyzhxdscixqqviq.supabase.co`
+            - Uses the publishable key provided by the owner
+
+            ### How it works
+            When the user taps **Sign in**:
+            1. Basic validation (email + password length)
+            2. Background call to Supabase `/auth/v1/token?grant_type=password`
+            3. Shows success or error message on the screen
+
+            ### What was intentionally NOT done
+            - MainActivity (Capacitor) is still the launcher
+            - No APK build (to keep the workflow fast)
+            - No navigation to a native home screen yet (comes in next stages)
+            - Website remains completely untouched
+
+            Review and merge when ready.
+          branch: feat/stage-6-supabase-login
+          base: main
+          delete-branch: false
+          draft: true
