@@ -70,6 +70,15 @@
             android:label="XUPPIN Native Foundation"
             android:theme="@style/AppTheme" />
 
+    
+        <!-- Stage 5: first native Login screen -->
+        <activity
+            android:name=".nativeui.NativeLoginActivity"
+            android:exported="false"
+            android:label="XUPPIN Login"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize" />
+
     </application>
 
     <!-- Permissions -->
