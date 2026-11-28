@@ -62,6 +62,14 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+    
+        <!-- Stage 3: first pure native Android screen (not a launcher) -->
+        <activity
+            android:name=".nativeui.NativeFoundationActivity"
+            android:exported="false"
+            android:label="XUPPIN Native Foundation"
+            android:theme="@style/AppTheme" />
+
     </application>
 
     <!-- Permissions -->
