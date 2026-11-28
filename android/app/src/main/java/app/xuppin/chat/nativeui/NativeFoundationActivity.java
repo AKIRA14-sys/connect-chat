@@ -7,14 +7,17 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
- * Stage 3 – first genuine native Android screen for XUPPIN.
- * Uses only framework Views (no WebView, no HTML, no Compose).
- * Does not replace the existing Capacitor MainActivity launcher.
+ * Stage 4 – Improved native Android foundation screen for XUPPIN.
+ * Pure Android Views only. No WebView. No HTML.
+ * MainActivity (Capacitor) is still the launcher.
  */
 public class NativeFoundationActivity extends Activity {
 
@@ -22,13 +25,13 @@ public class NativeFoundationActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Dark navy background matching XUPPIN identity
         int bgColor = Color.parseColor("#0B1220");
         int cardColor = Color.parseColor("#111827");
         int cyan = Color.parseColor("#22D3EE");
         int softCyan = Color.parseColor("#67E8F9");
         int textPrimary = Color.parseColor("#F0F9FF");
         int textSecondary = Color.parseColor("#94A3B8");
+        int buttonColor = Color.parseColor("#0EA5E9");
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -40,11 +43,11 @@ public class NativeFoundationActivity extends Activity {
         root.setPadding(dp(24), dp(48), dp(24), dp(48));
         root.setBackgroundColor(bgColor);
 
-        // Brand mark
+        // Brand
         TextView brand = new TextView(this);
         brand.setText("XUPPIN");
         brand.setTextColor(cyan);
-        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
         brand.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         brand.setLetterSpacing(0.18f);
         brand.setGravity(Gravity.CENTER);
@@ -55,7 +58,7 @@ public class NativeFoundationActivity extends Activity {
         tagline.setTextColor(softCyan);
         tagline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tagline.setGravity(Gravity.CENTER);
-        tagline.setPadding(0, dp(8), 0, dp(32));
+        tagline.setPadding(0, dp(8), 0, dp(36));
         root.addView(tagline);
 
         // Card
@@ -65,7 +68,7 @@ public class NativeFoundationActivity extends Activity {
 
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(cardColor);
-        cardBg.setCornerRadius(dp(20));
+        cardBg.setCornerRadius(dp(22));
         cardBg.setStroke(dp(1), Color.parseColor("#1E3A5F"));
         card.setBackground(cardBg);
 
@@ -76,7 +79,7 @@ public class NativeFoundationActivity extends Activity {
         card.setLayoutParams(cardParams);
 
         TextView heading = new TextView(this);
-        heading.setText("Stage 3 — Native Screen");
+        heading.setText("Stage 4 — Native UI Ready");
         heading.setTextColor(textPrimary);
         heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         heading.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
@@ -84,31 +87,50 @@ public class NativeFoundationActivity extends Activity {
 
         TextView body = new TextView(this);
         body.setText(
-                "This screen is built with pure Android Views " +
-                "(LinearLayout, TextView, ScrollView).\n\n" +
-                "It proves XUPPIN can display a real native Android interface " +
-                "without HTML or a WebView.\n\n" +
-                "This is only the first foundation step. " +
-                "The app still launches through the existing Capacitor WebView. " +
-                "Full native authentication and navigation will come in later stages."
+                "This is a real native Android screen.\n\n" +
+                "Built with pure Android Views only.\n" +
+                "No website. No WebView. No HTML.\n\n" +
+                "This is the foundation we will use for native login, chats, and more in the next stages."
         );
         body.setTextColor(textSecondary);
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        body.setLineSpacing(dp(4), 1.15f);
+        body.setLineSpacing(dp(4), 1.2f);
         body.setPadding(0, dp(16), 0, 0);
         card.addView(body);
 
-        TextView note = new TextView(this);
-        note.setText("• No WebView\n• No HTML\n• Pure Android foundation");
-        note.setTextColor(cyan);
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        note.setPadding(0, dp(20), 0, 0);
-        card.addView(note);
+        // Button
+        Button continueBtn = new Button(this);
+        continueBtn.setText("Continue");
+        continueBtn.setTextColor(Color.WHITE);
+        continueBtn.setAllCaps(false);
+        continueBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
 
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(buttonColor);
+        btnBg.setCornerRadius(dp(14));
+        continueBtn.setBackground(btnBg);
+
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        btnParams.topMargin = dp(28);
+        continueBtn.setLayoutParams(btnParams);
+
+        continueBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Toast.makeText(NativeFoundationActivity.this,
+                        "Native foundation is working", Toast.LENGTH_SHORT).show();
+                finish();
+            }
+        });
+
+        card.addView(continueBtn);
         root.addView(card);
 
         TextView footer = new TextView(this);
-        footer.setText("XUPPIN · Incremental native migration");
+        footer.setText("XUPPIN · Stage 4 · Native UI Polish");
         footer.setTextColor(Color.parseColor("#64748B"));
         footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         footer.setGravity(Gravity.CENTER);
