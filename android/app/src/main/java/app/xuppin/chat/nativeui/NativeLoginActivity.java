@@ -1,0 +1,216 @@
+package app.xuppin.chat.nativeui;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/**
+ * Stage 5 – First native Login screen for XUPPIN.
+ * Pure Android Views only. No WebView. No HTML.
+ * Does not replace MainActivity (Capacitor) yet.
+ */
+public class NativeLoginActivity extends Activity {
+
+    private EditText emailInput;
+    private EditText passwordInput;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        int bgColor = Color.parseColor("#0B1220");
+        int cardColor = Color.parseColor("#111827");
+        int cyan = Color.parseColor("#22D3EE");
+        int softCyan = Color.parseColor("#67E8F9");
+        int textPrimary = Color.parseColor("#F0F9FF");
+        int textSecondary = Color.parseColor("#94A3B8");
+        int inputBg = Color.parseColor("#0F172A");
+        int buttonColor = Color.parseColor("#0EA5E9");
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(bgColor);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding(dp(24), dp(48), dp(24), dp(48));
+        root.setBackgroundColor(bgColor);
+
+        // Brand
+        TextView brand = new TextView(this);
+        brand.setText("XUPPIN");
+        brand.setTextColor(cyan);
+        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        brand.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        brand.setLetterSpacing(0.18f);
+        brand.setGravity(Gravity.CENTER);
+        root.addView(brand);
+
+        TextView tagline = new TextView(this);
+        tagline.setText("Sign in to continue");
+        tagline.setTextColor(softCyan);
+        tagline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tagline.setGravity(Gravity.CENTER);
+        tagline.setPadding(0, dp(8), 0, dp(36));
+        root.addView(tagline);
+
+        // Card
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(24), dp(28), dp(24), dp(28));
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(cardColor);
+        cardBg.setCornerRadius(dp(22));
+        cardBg.setStroke(dp(1), Color.parseColor("#1E3A5F"));
+        card.setBackground(cardBg);
+
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        card.setLayoutParams(cardParams);
+
+        TextView heading = new TextView(this);
+        heading.setText("Welcome back");
+        heading.setTextColor(textPrimary);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        heading.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        card.addView(heading);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("This is the first native login screen.\nAuthentication will be connected in a later stage.");
+        subtitle.setTextColor(textSecondary);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        subtitle.setPadding(0, dp(8), 0, dp(24));
+        card.addView(subtitle);
+
+        // Email label
+        TextView emailLabel = new TextView(this);
+        emailLabel.setText("Email");
+        emailLabel.setTextColor(textSecondary);
+        emailLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        card.addView(emailLabel);
+
+        // Email input
+        emailInput = new EditText(this);
+        emailInput.setHint("you@example.com");
+        emailInput.setHintTextColor(Color.parseColor("#64748B"));
+        emailInput.setTextColor(textPrimary);
+        emailInput.setInputType(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        emailInput.setPadding(dp(16), dp(14), dp(16), dp(14));
+        emailInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+
+        GradientDrawable inputBgDrawable = new GradientDrawable();
+        inputBgDrawable.setColor(inputBg);
+        inputBgDrawable.setCornerRadius(dp(12));
+        inputBgDrawable.setStroke(dp(1), Color.parseColor("#1E3A5F"));
+        emailInput.setBackground(inputBgDrawable);
+
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        inputParams.topMargin = dp(6);
+        inputParams.bottomMargin = dp(16);
+        emailInput.setLayoutParams(inputParams);
+        card.addView(emailInput);
+
+        // Password label
+        TextView passwordLabel = new TextView(this);
+        passwordLabel.setText("Password");
+        passwordLabel.setTextColor(textSecondary);
+        passwordLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        card.addView(passwordLabel);
+
+        // Password input
+        passwordInput = new EditText(this);
+        passwordInput.setHint("••••••••");
+        passwordInput.setHintTextColor(Color.parseColor("#64748B"));
+        passwordInput.setTextColor(textPrimary);
+        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        passwordInput.setPadding(dp(16), dp(14), dp(16), dp(14));
+        passwordInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        passwordInput.setBackground(inputBgDrawable.getConstantState().newDrawable());
+
+        LinearLayout.LayoutParams passParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        passParams.topMargin = dp(6);
+        passParams.bottomMargin = dp(28);
+        passwordInput.setLayoutParams(passParams);
+        card.addView(passwordInput);
+
+        // Login button
+        Button loginBtn = new Button(this);
+        loginBtn.setText("Sign in");
+        loginBtn.setTextColor(Color.WHITE);
+        loginBtn.setAllCaps(false);
+        loginBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(buttonColor);
+        btnBg.setCornerRadius(dp(14));
+        loginBtn.setBackground(btnBg);
+
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        loginBtn.setLayoutParams(btnParams);
+
+        loginBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String email = emailInput.getText().toString().trim();
+                String password = passwordInput.getText().toString();
+
+                if (email.isEmpty() || !email.contains("@")) {
+                    Toast.makeText(NativeLoginActivity.this, "Enter a valid email", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (password.length() < 6) {
+                    Toast.makeText(NativeLoginActivity.this, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
+                // Stage 5: only UI validation for now
+                // Real Supabase login will be connected in a later stage
+                Toast.makeText(NativeLoginActivity.this,
+                        "Native login UI is working\n(Auth connection comes later)", Toast.LENGTH_LONG).show();
+            }
+        });
+
+        card.addView(loginBtn);
+        root.addView(card);
+
+        TextView footer = new TextView(this);
+        footer.setText("XUPPIN · Stage 5 · Native Login Screen");
+        footer.setTextColor(Color.parseColor("#64748B"));
+        footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0, dp(40), 0, 0);
+        root.addView(footer);
+
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}
