@@ -87,6 +87,13 @@
             android:theme="@style/AppTheme"
             android:windowSoftInputMode="adjustResize" />
 
+    
+        <activity
+            android:name=".nativeui.NativeHomeActivity"
+            android:exported="false"
+            android:label="XUPPIN Home"
+            android:theme="@style/AppTheme" />
+    
     </application>
 
     <!-- Permissions -->
