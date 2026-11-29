@@ -138,47 +138,61 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/NativeLoginActivity.java")
           s = p.read_text()
 
-          old = '''                        if (result.success) {
-                            statusText.setText("Signed in as " + result.email);
-                            Toast.makeText(NativeLoginActivity.this,
-                                    "Login successful", Toast.LENGTH_LONG).show();
-                            // Next stages will navigate to native home / chats
-                        } else {'''
+          if "import android.content.Intent;" not in s:
+              s = s.replace(
+                  "import android.app.Activity;",
+                  "import android.app.Activity;\nimport android.content.Intent;",
+                  1
+              )
 
-          new = '''                        if (result.success &&
-                                result.accessToken != null &&
-                                !result.accessToken.isEmpty()) {
+          pattern = r'if\s*\(result\.success\)\s*\{.*?\}\s*else\s*\{'
 
-                            Intent home = new Intent(
-                                NativeLoginActivity.this,
-                                NativeHomeActivity.class
-                            );
-                            home.putExtra("access_token", result.accessToken);
-                            home.putExtra("email", result.email);
-                            startActivity(home);
-                            finish();
+          replacement = """if (result.success &&
+                                  result.accessToken != null &&
+                                  !result.accessToken.isEmpty()) {
 
-                        } else if (result.success) {
-                            statusText.setText(
-                                "Login succeeded, but no session token was returned."
-                            );
-                        } else {'''
+                              Intent home = new Intent(
+                                  NativeLoginActivity.this,
+                                  NativeHomeActivity.class
+                              );
+                              home.putExtra("access_token", result.accessToken);
+                              home.putExtra("email", result.email);
+                              startActivity(home);
+                              finish();
 
-          if old not in s:
-              raise SystemExit("Could not find the expected login success block.")
+                          } else if (result.success) {
+                              statusText.setText(
+                                  "Login succeeded, but no session token was returned."
+                              );
+                          } else {"""
 
-          s = s.replace(old, new, 1)
+          s, count = re.subn(
+              pattern,
+              lambda match: replacement,
+              s,
+              count=1,
+              flags=re.DOTALL
+          )
+
+          if count != 1:
+              raise SystemExit(
+                  "Could not safely locate the native login success section."
+              )
+
           p.write_text(s)
+          print("Native login navigation updated successfully.")
           PY
 
       - name: Connect OTP registration to home
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/NativeOtpActivity.java")
           s = p.read_text()
@@ -190,36 +204,35 @@ jobs:
                   1
               )
 
-          old = '''                if (result.success) {
-                    status.setText(
-                        "Registration complete. " +
-                        "You can now sign in."
-                    );
-                    action.setText("Back to login");
-                    action.setOnClickListener(
-                        v -> finish()
-                    );
-                    resend.setVisibility(View.GONE);
+          pattern = r'if\s*\(result\.success\)\s*\{.*?\}\s*else\s*\{'
 
-                } else {'''
+          replacement = """if (result.success) {
+                              Intent home = new Intent(
+                                  NativeOtpActivity.this,
+                                  NativeHomeActivity.class
+                              );
+                              home.putExtra("access_token", accessToken);
+                              home.putExtra("email", email);
+                              startActivity(home);
+                              finish();
 
-          new = '''                if (result.success) {
-                    Intent home = new Intent(
-                        NativeOtpActivity.this,
-                        NativeHomeActivity.class
-                    );
-                    home.putExtra("access_token", accessToken);
-                    home.putExtra("email", email);
-                    startActivity(home);
-                    finish();
+                          } else {"""
 
-                } else {'''
+          s, count = re.subn(
+              pattern,
+              lambda match: replacement,
+              s,
+              count=1,
+              flags=re.DOTALL
+          )
 
-          if old not in s:
-              raise SystemExit("Could not find the expected OTP success block.")
+          if count != 1:
+              raise SystemExit(
+                  "Could not safely locate the OTP registration success section."
+              )
 
-          s = s.replace(old, new, 1)
           p.write_text(s)
+          print("OTP registration navigation updated successfully.")
           PY
 
       - name: Register native home screen
@@ -231,16 +244,27 @@ jobs:
           s = p.read_text()
 
           if "NativeHomeActivity" not in s:
-              activity = '''
+              activity = """
                   <activity
                       android:name=".nativeui.NativeHomeActivity"
                       android:exported="false"
                       android:label="XUPPIN Home"
                       android:theme="@style/AppTheme" />
-          '''
-              s = s.replace("</application>", activity + "\n    </application>", 1)
+              """
+
+              if "</application>" not in s:
+                  raise SystemExit(
+                      "Could not find the application section in AndroidManifest.xml."
+                  )
+
+              s = s.replace(
+                  "</application>",
+                  activity + "\n    </application>",
+                  1
+              )
 
           p.write_text(s)
+          print("Native home screen registered successfully.")
           PY
 
       - name: Build web application
