@@ -79,6 +79,14 @@
             android:theme="@style/AppTheme"
             android:windowSoftInputMode="adjustResize" />
 
+    
+        <activity
+            android:name=".nativeui.NativeOtpActivity"
+            android:exported="false"
+            android:label="XUPPIN Email Verification"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize" />
+
     </application>
 
     <!-- Permissions -->

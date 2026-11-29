@@ -1,6 +1,7 @@
 package app.xuppin.chat.nativeui;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -208,7 +209,28 @@ public class NativeLoginActivity extends Activity {
             }
         });
 
+
         card.addView(loginBtn);
+
+        Button createAccountBtn = new Button(this);
+        createAccountBtn.setText("Create account with email code");
+        createAccountBtn.setAllCaps(false);
+        createAccountBtn.setOnClickListener(v ->
+            startActivity(new Intent(
+                NativeLoginActivity.this,
+                NativeOtpActivity.class
+            ))
+        );
+
+        LinearLayout.LayoutParams createParams =
+            new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(50)
+            );
+
+        createParams.topMargin = dp(10);
+        card.addView(createAccountBtn, createParams);
+    
         root.addView(card);
 
         TextView footer = new TextView(this);
