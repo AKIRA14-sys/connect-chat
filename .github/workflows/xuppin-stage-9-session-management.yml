@@ -1,0 +1,848 @@
+
+name: XUPPIN Stage 9 - Native Session Management
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  native-session-management:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Create encrypted session storage
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          base = Path("android/app/src/main/java/app/xuppin/chat/nativeui")
+          base.mkdir(parents=True, exist_ok=True)
+
+          source = r'''package app.xuppin.chat.nativeui;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.security.keystore.KeyGenParameterSpec;
+          import android.security.keystore.KeyProperties;
+          import android.util.Base64;
+
+          import org.json.JSONObject;
+
+          import java.nio.charset.StandardCharsets;
+          import java.security.KeyStore;
+          import javax.crypto.Cipher;
+          import javax.crypto.KeyGenerator;
+          import javax.crypto.SecretKey;
+          import javax.crypto.spec.GCMParameterSpec;
+
+          public final class SessionStore {
+
+              private static final String ALIAS = "XUPPIN_SESSION_KEY";
+              private static final String PREFS = "xuppin_secure_session";
+              private static final String PAYLOAD = "encrypted_payload";
+
+              public static class Session {
+                  public final String accessToken;
+                  public final String refreshToken;
+                  public final String email;
+
+                  Session(String access, String refresh, String email) {
+                      this.accessToken = access;
+                      this.refreshToken = refresh;
+                      this.email = email;
+                  }
+              }
+
+              private static SecretKey getKey() throws Exception {
+                  KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+                  store.load(null);
+
+                  if (store.containsAlias(ALIAS)) {
+                      return (SecretKey) store.getKey(ALIAS, null);
+                  }
+
+                  KeyGenerator generator = KeyGenerator.getInstance(
+                      KeyProperties.KEY_ALGORITHM_AES,
+                      "AndroidKeyStore"
+                  );
+
+                  generator.init(new KeyGenParameterSpec.Builder(
+                      ALIAS,
+                      KeyProperties.PURPOSE_ENCRYPT |
+                      KeyProperties.PURPOSE_DECRYPT
+                  )
+                      .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                      .setEncryptionPaddings(
+                          KeyProperties.ENCRYPTION_PADDING_NONE
+                      )
+                      .setRandomizedEncryptionRequired(true)
+                      .build()
+                  );
+
+                  return generator.generateKey();
+              }
+
+              public static boolean save(
+                      Context context,
+                      String access,
+                      String refresh,
+                      String email) {
+                  try {
+                      if (access == null || access.isEmpty() ||
+                          refresh == null || refresh.isEmpty()) {
+                          return false;
+                      }
+
+                      JSONObject json = new JSONObject();
+                      json.put("access_token", access);
+                      json.put("refresh_token", refresh);
+                      json.put("email", email == null ? "" : email);
+
+                      Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                      cipher.init(Cipher.ENCRYPT_MODE, getKey());
+
+                      byte[] encrypted = cipher.doFinal(
+                          json.toString().getBytes(StandardCharsets.UTF_8)
+                      );
+
+                      byte[] iv = cipher.getIV();
+                      byte[] combined = new byte[iv.length + encrypted.length];
+
+                      System.arraycopy(iv, 0, combined, 0, iv.length);
+                      System.arraycopy(
+                          encrypted, 0, combined, iv.length, encrypted.length
+                      );
+
+                      String encoded = Base64.encodeToString(
+                          combined, Base64.NO_WRAP
+                      );
+
+                      return context.getSharedPreferences(
+                          PREFS, Context.MODE_PRIVATE
+                      ).edit().putString(PAYLOAD, encoded).commit();
+
+                  } catch (Exception e) {
+                      return false;
+                  }
+              }
+
+              public static Session load(Context context) {
+                  try {
+                      SharedPreferences prefs = context.getSharedPreferences(
+                          PREFS, Context.MODE_PRIVATE
+                      );
+
+                      String encoded = prefs.getString(PAYLOAD, null);
+                      if (encoded == null) return null;
+
+                      byte[] combined = Base64.decode(
+                          encoded, Base64.NO_WRAP
+                      );
+
+                      if (combined.length <= 12) return null;
+
+                      byte[] iv = new byte[12];
+                      byte[] encrypted = new byte[combined.length - 12];
+
+                      System.arraycopy(combined, 0, iv, 0, 12);
+                      System.arraycopy(
+                          combined, 12, encrypted, 0, encrypted.length
+                      );
+
+                      Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                      cipher.init(
+                          Cipher.DECRYPT_MODE,
+                          getKey(),
+                          new GCMParameterSpec(128, iv)
+                      );
+
+                      String plain = new String(
+                          cipher.doFinal(encrypted),
+                          StandardCharsets.UTF_8
+                      );
+
+                      JSONObject json = new JSONObject(plain);
+
+                      return new Session(
+                          json.optString("access_token", ""),
+                          json.optString("refresh_token", ""),
+                          json.optString("email", "")
+                      );
+
+                  } catch (Exception e) {
+                      clear(context);
+                      return null;
+                  }
+              }
+
+              public static void clear(Context context) {
+                  context.getSharedPreferences(
+                      PREFS, Context.MODE_PRIVATE
+                  ).edit().clear().commit();
+              }
+
+              private SessionStore() {}
+          }
+          '''
+
+          (base / "SessionStore.java").write_text(source)
+          print("Created encrypted Android session storage.")
+          PY
+
+      - name: Add Supabase token refresh
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          base = Path("android/app/src/main/java/app/xuppin/chat/nativeui")
+
+          source = r'''package app.xuppin.chat.nativeui;
+
+          import android.content.Context;
+          import android.util.Base64;
+
+          import org.json.JSONObject;
+
+          import java.io.BufferedReader;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+
+          public final class SupabaseSession {
+
+              public static class RefreshResult {
+                  public final boolean success;
+                  public final SessionStore.Session session;
+                  public final String message;
+
+                  RefreshResult(
+                      boolean success,
+                      SessionStore.Session session,
+                      String message
+                  ) {
+                      this.success = success;
+                      this.session = session;
+                      this.message = message;
+                  }
+              }
+
+              private static long tokenExpiry(String token) {
+                  try {
+                      String[] parts = token.split("\\.");
+                      if (parts.length < 2) return 0;
+
+                      byte[] decoded = Base64.decode(
+                          parts[1],
+                          Base64.URL_SAFE | Base64.NO_WRAP |
+                          Base64.NO_PADDING
+                      );
+
+                      JSONObject payload = new JSONObject(
+                          new String(decoded, StandardCharsets.UTF_8)
+                      );
+
+                      return payload.optLong("exp", 0);
+
+                  } catch (Exception e) {
+                      return 0;
+                  }
+              }
+
+              public static RefreshResult refreshIfNeeded(
+                      Context context,
+                      SessionStore.Session current) {
+
+                  if (current == null ||
+                      current.accessToken == null ||
+                      current.accessToken.isEmpty()) {
+                      return new RefreshResult(
+                          false, null, "No saved session."
+                      );
+                  }
+
+                  long expiry = tokenExpiry(current.accessToken);
+                  long now = System.currentTimeMillis() / 1000L;
+
+                  if (expiry > now + 120) {
+                      return new RefreshResult(true, current, "Session valid.");
+                  }
+
+                  if (current.refreshToken == null ||
+                      current.refreshToken.isEmpty()) {
+                      return new RefreshResult(
+                          false, null, "No refresh token is available."
+                      );
+                  }
+
+                  HttpURLConnection connection = null;
+
+                  try {
+                      URL url = new URL(
+                          SupabaseConfig.SUPABASE_URL +
+                          "/auth/v1/token?grant_type=refresh_token"
+                      );
+
+                      connection = (HttpURLConnection) url.openConnection();
+                      connection.setRequestMethod("POST");
+                      connection.setConnectTimeout(15000);
+                      connection.setReadTimeout(15000);
+                      connection.setDoOutput(true);
+
+                      connection.setRequestProperty(
+                          "Content-Type", "application/json"
+                      );
+                      connection.setRequestProperty(
+                          "apikey", SupabaseConfig.SUPABASE_ANON_KEY
+                      );
+
+                      JSONObject body = new JSONObject();
+                      body.put("refresh_token", current.refreshToken);
+
+                      byte[] payload = body.toString().getBytes(
+                          StandardCharsets.UTF_8
+                      );
+
+                      try (OutputStream out = connection.getOutputStream()) {
+                          out.write(payload);
+                      }
+
+                      int code = connection.getResponseCode();
+
+                      InputStream stream =
+                          code >= 200 && code < 300
+                              ? connection.getInputStream()
+                              : connection.getErrorStream();
+
+                      StringBuilder response = new StringBuilder();
+
+                      if (stream != null) {
+                          try (BufferedReader reader =
+                              new BufferedReader(
+                                  new InputStreamReader(
+                                      stream, StandardCharsets.UTF_8
+                                  )
+                              )) {
+                              String line;
+                              while ((line = reader.readLine()) != null) {
+                                  response.append(line);
+                              }
+                          }
+                      }
+
+                      if (code < 200 || code >= 300) {
+                          return new RefreshResult(
+                              false, null,
+                              "Session refresh failed. Please sign in again."
+                          );
+                      }
+
+                      JSONObject json = new JSONObject(response.toString());
+
+                      String access = json.optString("access_token", "");
+                      String refresh = json.optString("refresh_token", "");
+
+                      JSONObject user = json.optJSONObject("user");
+                      String email = user == null
+                          ? current.email
+                          : user.optString("email", current.email);
+
+                      if (access.isEmpty() || refresh.isEmpty()) {
+                          return new RefreshResult(
+                              false, null,
+                              "Supabase did not return a complete session."
+                          );
+                      }
+
+                      SessionStore.Session updated =
+                          new SessionStore.Session(access, refresh, email);
+
+                      if (!SessionStore.save(
+                          context, access, refresh, email
+                      )) {
+                          return new RefreshResult(
+                              false, null,
+                              "Could not save the refreshed session."
+                          );
+                      }
+
+                      return new RefreshResult(
+                          true, updated, "Session refreshed."
+                      );
+
+                  } catch (Exception e) {
+                      return new RefreshResult(
+                          false, null,
+                          "Could not refresh session. Check your connection."
+                      );
+
+                  } finally {
+                      if (connection != null) connection.disconnect();
+                  }
+              }
+
+              private SupabaseSession() {}
+          }
+          '''
+
+          (base / "SupabaseSession.java").write_text(source)
+          print("Created Supabase session refresh helper.")
+          PY
+
+      - name: Add refresh token to password login response
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseAuth.java")
+          s = p.read_text()
+
+          replacements = [
+              (
+                  "        public final String accessToken;\n",
+                  "        public final String accessToken;\n        public final String refreshToken;\n"
+              ),
+              (
+                  "        public AuthResult(boolean success, String message, String accessToken, String userId, String email) {\n",
+                  "        public AuthResult(boolean success, String message, String accessToken, String refreshToken, String userId, String email) {\n"
+              ),
+              (
+                  "            this.accessToken = accessToken;\n",
+                  "            this.accessToken = accessToken;\n            this.refreshToken = refreshToken;\n"
+              ),
+              (
+                  '                String accessToken = json.optString("access_token", null);\n',
+                  '                String accessToken = json.optString("access_token", null);\n                String refreshToken = json.optString("refresh_token", null);\n'
+              ),
+              (
+                  '                return new AuthResult(true, "Signed in successfully", accessToken, userId, userEmail);\n',
+                  '                return new AuthResult(true, "Signed in successfully", accessToken, refreshToken, userId, userEmail);\n'
+              ),
+              (
+                  "                return new AuthResult(false, errorMessage, null, null, null);\n",
+                  "                return new AuthResult(false, errorMessage, null, null, null, null);\n"
+              ),
+              (
+                  '            return new AuthResult(false, "Network error: " + e.getMessage(), null, null, null);\n',
+                  '            return new AuthResult(false, "Network error: " + e.getMessage(), null, null, null, null);\n'
+              )
+          ]
+
+          for old, new in replacements:
+              count = s.count(old)
+              if count != 1:
+                  raise SystemExit("Could not safely update SupabaseAuth.java: " + old.strip())
+              s = s.replace(old, new, 1)
+
+          p.write_text(s)
+          print("Password login now captures the refresh token.")
+          PY
+
+      - name: Add refresh token to OTP response
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/SupabaseOtpAuth.java")
+          s = p.read_text()
+
+          replacements = [
+              (
+                  "        public final String accessToken;\n",
+                  "        public final String accessToken;\n        public final String refreshToken;\n"
+              ),
+              (
+                  "        Result(boolean ok, String msg, String token) {\n",
+                  "        Result(boolean ok, String msg, String token, String refresh) {\n"
+              ),
+              (
+                  "            accessToken = token;\n",
+                  "            accessToken = token;\n            refreshToken = refresh;\n"
+              ),
+              (
+                  '                String access = null;\n',
+                  '                String access = null;\n                String refresh = null;\n'
+              ),
+              (
+                  '                    access = json.optString(\n                        "access_token", null\n                    );\n',
+                  '                    access = json.optString(\n                        "access_token", null\n                    );\n                    refresh = json.optString(\n                        "refresh_token", null\n                    );\n'
+              ),
+              (
+                  '                    true, "Request successful", access\n',
+                  '                    true, "Request successful", access, refresh\n'
+              ),
+              (
+                  "            return new Result(false, message, null);\n",
+                  "            return new Result(false, message, null, null);\n"
+              ),
+              (
+                  '                "Network error. Check your connection.",\n                null\n',
+                  '                "Network error. Check your connection.",\n                null, null\n'
+              ),
+              (
+                  '            return new Result(false, "Invalid request.", null);\n',
+                  '            return new Result(false, "Invalid request.", null, null);\n'
+              )
+          ]
+
+          for old, new in replacements:
+              count = s.count(old)
+              if count != 1:
+                  raise SystemExit("Could not safely update SupabaseOtpAuth.java: " + old.strip())
+              s = s.replace(old, new, 1)
+
+          p.write_text(s)
+          print("OTP verification now captures the refresh token.")
+          PY
+
+      - name: Save sessions after successful authentication
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          base = Path("android/app/src/main/java/app/xuppin/chat/nativeui")
+
+          login_path = base / "NativeLoginActivity.java"
+          login = login_path.read_text()
+
+          old = '''                        if (result.success &&
+                        result.accessToken != null &&
+                        !result.accessToken.isEmpty()) {
+
+                    Intent home = new Intent(
+'''
+
+          new = '''                        if (result.success &&
+                        result.accessToken != null &&
+                        !result.accessToken.isEmpty()) {
+
+                    boolean saved = SessionStore.save(
+                        NativeLoginActivity.this,
+                        result.accessToken,
+                        result.refreshToken,
+                        result.email
+                    );
+
+                    if (!saved) {
+                        statusText.setText(
+                            "Signed in, but secure session storage failed."
+                        );
+                    }
+
+                    Intent home = new Intent(
+'''
+
+          if login.count(old) != 1:
+              raise SystemExit("Could not safely locate password login success block.")
+
+          login_path.write_text(login.replace(old, new, 1))
+
+          otp_path = base / "NativeOtpActivity.java"
+          otp = otp_path.read_text()
+
+          old_field = '    private String accessToken = "";\n'
+          new_field = old_field + '    private String refreshToken = "";\n'
+
+          if otp.count(old_field) != 1:
+              raise SystemExit("Could not locate OTP session field.")
+
+          otp = otp.replace(old_field, new_field, 1)
+
+          old_verify = '''                    accessToken = result.accessToken;
+                    showStage(2);
+'''
+
+          new_verify = '''                    accessToken = result.accessToken;
+                    refreshToken = result.refreshToken == null
+                        ? "" : result.refreshToken;
+                    showStage(2);
+'''
+
+          if otp.count(old_verify) != 1:
+              raise SystemExit("Could not locate OTP verification success block.")
+
+          otp = otp.replace(old_verify, new_verify, 1)
+
+          old_finish = '''            if (result.success) {
+                Intent home = new Intent(
+                    NativeOtpActivity.this,
+                    NativeHomeActivity.class
+                );
+'''
+
+          new_finish = '''            if (result.success) {
+                boolean saved = SessionStore.save(
+                    NativeOtpActivity.this,
+                    accessToken,
+                    refreshToken,
+                    email
+                );
+
+                if (!saved) {
+                    status.setText(
+                        "Registration completed, but secure session storage failed."
+                    );
+                    return;
+                }
+
+                Intent home = new Intent(
+                    NativeOtpActivity.this,
+                    NativeHomeActivity.class
+                );
+'''
+
+          if otp.count(old_finish) != 1:
+              raise SystemExit("Could not locate OTP registration completion block.")
+
+          otp = otp.replace(old_finish, new_finish, 1)
+          otp_path.write_text(otp)
+
+          print("Password login and completed OTP registration now save encrypted sessions.")
+          PY
+
+      - name: Restore and refresh session on native home
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/NativeHomeActivity.java")
+
+          source = r'''package app.xuppin.chat.nativeui;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class NativeHomeActivity extends Activity {
+
+              private TextView heading;
+              private TextView account;
+              private TextView information;
+
+              private final ExecutorService executor =
+                  Executors.newSingleThreadExecutor();
+
+              private int dp(int value) {
+                  return Math.round(
+                      value * getResources().getDisplayMetrics().density
+                  );
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  root.setPadding(dp(28), dp(32), dp(28), dp(32));
+                  root.setBackgroundColor(Color.rgb(11, 18, 32));
+
+                  TextView brand = new TextView(this);
+                  brand.setText("XUPPIN");
+                  brand.setTextColor(Color.rgb(34, 211, 238));
+                  brand.setTextSize(30);
+                  brand.setTypeface(null, Typeface.BOLD);
+                  brand.setGravity(Gravity.CENTER);
+                  root.addView(brand);
+
+                  heading = new TextView(this);
+                  heading.setText("Restoring your session...");
+                  heading.setTextColor(Color.WHITE);
+                  heading.setTextSize(23);
+                  heading.setTypeface(null, Typeface.BOLD);
+                  heading.setGravity(Gravity.CENTER);
+                  heading.setPadding(0, dp(35), 0, dp(12));
+                  root.addView(heading);
+
+                  account = new TextView(this);
+                  account.setTextColor(Color.LTGRAY);
+                  account.setTextSize(15);
+                  account.setGravity(Gravity.CENTER);
+                  root.addView(account);
+
+                  information = new TextView(this);
+                  information.setTextColor(Color.rgb(148, 163, 184));
+                  information.setTextSize(14);
+                  information.setGravity(Gravity.CENTER);
+                  information.setPadding(0, dp(28), 0, dp(28));
+                  root.addView(information);
+
+                  Button back = new Button(this);
+                  back.setText("Return to sign in");
+                  back.setAllCaps(false);
+                  back.setOnClickListener(v -> {
+                      SessionStore.clear(this);
+                      finish();
+                  });
+
+                  root.addView(back, new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      dp(52)
+                  ));
+
+                  setContentView(root);
+                  restoreSession();
+              }
+
+              private void restoreSession() {
+                  SessionStore.Session saved = SessionStore.load(this);
+
+                  if (saved == null) {
+                      showUnavailable(
+                          "No saved session. Please sign in again."
+                      );
+                      return;
+                  }
+
+                  executor.execute(() -> {
+                      SupabaseSession.RefreshResult result =
+                          SupabaseSession.refreshIfNeeded(
+                              getApplicationContext(), saved
+                          );
+
+                      runOnUiThread(() -> {
+                          if (isFinishing() || isDestroyed()) return;
+
+                          if (result.success && result.session != null) {
+                              heading.setText("Welcome to XUPPIN");
+                              account.setText(
+                                  "Signed in as\n" + result.session.email
+                              );
+                              information.setText(
+                                  "Your secure session is saved on this device."
+                              );
+                          } else {
+                              showUnavailable(result.message);
+                          }
+                      });
+                  });
+              }
+
+              private void showUnavailable(String message) {
+                  heading.setText("Session unavailable");
+                  account.setText(
+                      "Please return to sign in and authenticate again."
+                  );
+                  information.setText(message);
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  executor.shutdownNow();
+              }
+          }
+          '''
+
+          p.write_text(source)
+          print("Native home now restores and refreshes saved sessions.")
+          PY
+
+      - name: Verify session implementation
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          base = Path("android/app/src/main/java/app/xuppin/chat/nativeui")
+
+          checks = {
+              "Encrypted session storage": (
+                  "SessionStore.java", "AES/GCM/NoPadding"
+              ),
+              "Android Keystore": (
+                  "SessionStore.java", "AndroidKeyStore"
+              ),
+              "Access token persistence": (
+                  "SessionStore.java", "access_token"
+              ),
+              "Refresh token persistence": (
+                  "SessionStore.java", "refresh_token"
+              ),
+              "Supabase refresh endpoint": (
+                  "SupabaseSession.java", "grant_type=refresh_token"
+              ),
+              "Password login saves session": (
+                  "NativeLoginActivity.java", "SessionStore.save("
+              ),
+              "OTP registration saves session": (
+                  "NativeOtpActivity.java", "SessionStore.save("
+              ),
+              "Native home restores session": (
+                  "NativeHomeActivity.java", "SessionStore.load("
+              ),
+              "Native home checks refresh": (
+                  "NativeHomeActivity.java", "SupabaseSession.refreshIfNeeded("
+              )
+          }
+
+          for label, (filename, expected) in checks.items():
+              content = (base / filename).read_text()
+              if expected not in content:
+                  raise SystemExit("FAILED: " + label)
+              print("PASS: " + label)
+
+          auth = (base / "SupabaseAuth.java").read_text()
+          otp = (base / "SupabaseOtpAuth.java").read_text()
+
+          if "refreshToken" not in auth or "refreshToken" not in otp:
+              raise SystemExit("Refresh token response handling is missing.")
+
+          print("PASS: Both authentication methods capture refresh tokens.")
+          PY
+
+      - name: Install dependencies and build web app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
+      - name: Compile Android Java (no APK)
+        working-directory: android
+        run: ./gradlew --no-daemon :app:compileDebugJavaWithJavac
+
+      - name: Create Stage 9 pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: feat/stage-9-native-session-management
+          commit-message: "feat(android): add secure native session management"
+          title: "Stage 9: Native Session Management"
+          body: |
+            Adds secure native Supabase session management.
+
+            - Encrypts session data using Android Keystore AES-GCM.
+            - Saves access and refresh tokens after password login.
+            - Saves session after successful OTP registration.
+            - Refreshes tokens through the Supabase Auth refresh endpoint.
+            - Restores saved session on the native home screen.
+            - Keeps the existing website launcher unchanged.
+
+            Web build and Android Java compilation are checked.
+            This workflow does not build an APK.
+          draft: true
+          delete-branch: true
