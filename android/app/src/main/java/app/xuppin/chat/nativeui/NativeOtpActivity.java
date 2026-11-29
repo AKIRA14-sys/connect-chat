@@ -221,44 +221,39 @@ public class NativeOtpActivity extends Activity {
     }
 
     private void sendCode() {
-        String entered =
-            emailField.getText().toString()
-                .trim().toLowerCase();
+    String entered =
+        emailField.getText().toString()
+            .trim().toLowerCase();
 
-        if (stage == 0) email = entered;
+    if (stage == 0) email = entered;
 
-        if (!android.util.Patterns.EMAIL_ADDRESS
-                .matcher(email).matches()) {
-            emailField.setError("Enter a valid email");
-            return;
-        }
-
-        setLoading(true);
-        status.setText("Sending code...");
-
-        executor.execute(() -> {
-            SupabaseOtpAuth.Result result =
-                SupabaseOtpAuth.sendCode(email);
-
-            handler.post(() -> {
-                setLoading(false);
-
-                if (result.success) {
-                    Intent home = new Intent(
-                        NativeOtpActivity.this,
-                        NativeHomeActivity.class
-                    );
-                    home.putExtra("access_token", accessToken);
-                    home.putExtra("email", email);
-                    startActivity(home);
-                    finish();
-
-                } else {
-                    status.setText(result.message);
-                }
-            });
-        });
+    if (!android.util.Patterns.EMAIL_ADDRESS
+            .matcher(email).matches()) {
+        emailField.setError("Enter a valid email");
+        return;
     }
+
+    setLoading(true);
+    status.setText("Sending code...");
+
+    executor.execute(() -> {
+        SupabaseOtpAuth.Result result =
+            SupabaseOtpAuth.sendCode(email);
+
+        handler.post(() -> {
+            setLoading(false);
+
+            if (result.success) {
+                showStage(1);
+                status.setText(
+                    "Code sent. Check your email."
+                );
+            } else {
+                status.setText(result.message);
+            }
+        });
+    });
+}
 
     private void verifyCode() {
         String code =
@@ -302,45 +297,44 @@ public class NativeOtpActivity extends Activity {
     }
 
     private void savePassword() {
-        String password =
-            passwordField.getText().toString();
+    String password =
+        passwordField.getText().toString();
 
-        if (password.length() < 6) {
-            passwordField.setError(
-                "Use at least six characters"
-            );
-            return;
-        }
-
-        setLoading(true);
-        status.setText("Saving password...");
-
-        executor.execute(() -> {
-            SupabaseOtpAuth.Result result =
-                SupabaseOtpAuth.setPassword(
-                    accessToken, password
-                );
-
-            handler.post(() -> {
-                setLoading(false);
-
-                if (result.success) {
-                    status.setText(
-                        "Registration complete. " +
-                        "You can now sign in."
-                    );
-                    action.setText("Back to login");
-                    action.setOnClickListener(
-                        v -> finish()
-                    );
-                    resend.setVisibility(View.GONE);
-
-                } else {
-                    status.setText(result.message);
-                }
-            });
-        });
+    if (password.length() < 6) {
+        passwordField.setError(
+            "Use at least six characters"
+        );
+        return;
     }
+
+    setLoading(true);
+    status.setText("Saving password...");
+
+    executor.execute(() -> {
+        SupabaseOtpAuth.Result result =
+            SupabaseOtpAuth.setPassword(
+                accessToken, password
+            );
+
+        handler.post(() -> {
+            setLoading(false);
+
+            if (result.success) {
+                Intent home = new Intent(
+                    NativeOtpActivity.this,
+                    NativeHomeActivity.class
+                );
+                home.putExtra("access_token", accessToken);
+                home.putExtra("email", email);
+                startActivity(home);
+                finish();
+
+            } else {
+                status.setText(result.message);
+            }
+        });
+    });
+}
 
     @Override
     protected void onDestroy() {
