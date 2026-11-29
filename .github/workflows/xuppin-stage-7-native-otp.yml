@@ -1,0 +1,700 @@
+
+name: XUPPIN Stage 7 - Native Email OTP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  stage-7:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create native OTP authentication helper
+        shell: bash
+        run: |
+          DIR="android/app/src/main/java/app/xuppin/chat/nativeui"
+          mkdir -p "$DIR"
+
+          cat > "$DIR/SupabaseOtpAuth.java" <<'EOF'
+          package app.xuppin.chat.nativeui;
+
+          import org.json.JSONObject;
+          import java.io.*;
+          import java.net.*;
+          import java.nio.charset.StandardCharsets;
+
+          public final class SupabaseOtpAuth {
+
+              public static class Result {
+                  public final boolean success;
+                  public final String message;
+                  public final String accessToken;
+
+                  Result(boolean ok, String msg, String token) {
+                      success = ok;
+                      message = msg;
+                      accessToken = token;
+                  }
+              }
+
+              private static Result request(
+                      String path,
+                      String method,
+                      JSONObject body,
+                      String token) {
+
+                  HttpURLConnection c = null;
+
+                  try {
+                      URL url = new URL(
+                          SupabaseConfig.SUPABASE_URL + path
+                      );
+
+                      c = (HttpURLConnection) url.openConnection();
+                      c.setRequestMethod(method);
+                      c.setConnectTimeout(15000);
+                      c.setReadTimeout(15000);
+                      c.setDoOutput(true);
+
+                      c.setRequestProperty(
+                          "Content-Type", "application/json"
+                      );
+
+                      c.setRequestProperty(
+                          "apikey", SupabaseConfig.SUPABASE_ANON_KEY
+                      );
+
+                      c.setRequestProperty(
+                          "Authorization",
+                          "Bearer " + (
+                              token == null
+                                  ? SupabaseConfig.SUPABASE_ANON_KEY
+                                  : token
+                          )
+                      );
+
+                      byte[] data = body.toString().getBytes(
+                          StandardCharsets.UTF_8
+                      );
+
+                      try (OutputStream out = c.getOutputStream()) {
+                          out.write(data);
+                      }
+
+                      int code = c.getResponseCode();
+
+                      InputStream stream = code >= 200 && code < 300
+                          ? c.getInputStream()
+                          : c.getErrorStream();
+
+                      StringBuilder response = new StringBuilder();
+
+                      if (stream != null) {
+                          try (BufferedReader reader =
+                              new BufferedReader(
+                                  new InputStreamReader(
+                                      stream, StandardCharsets.UTF_8
+                                  )
+                              )) {
+                              String line;
+                              while ((line = reader.readLine()) != null) {
+                                  response.append(line);
+                              }
+                          }
+                      }
+
+                      if (code >= 200 && code < 300) {
+                          String access = null;
+
+                          if (response.length() > 0) {
+                              JSONObject json = new JSONObject(
+                                  response.toString()
+                              );
+                              access = json.optString(
+                                  "access_token", null
+                              );
+                          }
+
+                          return new Result(
+                              true, "Request successful", access
+                          );
+                      }
+
+                      String message = "Supabase request failed.";
+
+                      try {
+                          JSONObject error = new JSONObject(
+                              response.toString()
+                          );
+
+                          message = error.optString(
+                              "msg",
+                              error.optString(
+                                  "message",
+                                  error.optString(
+                                      "error_description", message
+                                  )
+                              )
+                          );
+                      } catch (Exception ignored) {}
+
+                      return new Result(false, message, null);
+
+                  } catch (Exception e) {
+                      return new Result(
+                          false,
+                          "Network error. Check your connection.",
+                          null
+                      );
+
+                  } finally {
+                      if (c != null) c.disconnect();
+                  }
+              }
+
+              public static Result sendCode(String email) {
+                  JSONObject body = new JSONObject();
+
+                  try {
+                      body.put("email", email);
+                      body.put("create_user", true);
+                  } catch (Exception e) {
+                      return new Result(false, "Invalid request.", null);
+                  }
+
+                  return request(
+                      "/auth/v1/otp", "POST", body, null
+                  );
+              }
+
+              public static Result verifyCode(
+                      String email, String code) {
+
+                  JSONObject body = new JSONObject();
+
+                  try {
+                      body.put("email", email);
+                      body.put("token", code);
+                      body.put("type", "email");
+                  } catch (Exception e) {
+                      return new Result(false, "Invalid request.", null);
+                  }
+
+                  return request(
+                      "/auth/v1/verify", "POST", body, null
+                  );
+              }
+
+              public static Result setPassword(
+                      String accessToken, String password) {
+
+                  JSONObject body = new JSONObject();
+
+                  try {
+                      body.put("password", password);
+                  } catch (Exception e) {
+                      return new Result(false, "Invalid request.", null);
+                  }
+
+                  return request(
+                      "/auth/v1/user",
+                      "PUT",
+                      body,
+                      accessToken
+                  );
+              }
+
+              private SupabaseOtpAuth() {}
+          }
+          EOF
+
+      - name: Create native OTP screen
+        shell: bash
+        run: |
+          DIR="android/app/src/main/java/app/xuppin/chat/nativeui"
+
+          cat > "$DIR/NativeOtpActivity.java" <<'EOF'
+          package app.xuppin.chat.nativeui;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.text.InputType;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.widget.*;
+          import android.view.View;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class NativeOtpActivity extends Activity {
+
+              private EditText emailField;
+              private EditText codeField;
+              private EditText passwordField;
+              private TextView heading;
+              private TextView description;
+              private TextView status;
+              private Button action;
+              private Button resend;
+              private ProgressBar progress;
+
+              private String email = "";
+              private String accessToken = "";
+              private int stage = 0;
+
+              private final ExecutorService executor =
+                  Executors.newSingleThreadExecutor();
+
+              private final Handler handler =
+                  new Handler(Looper.getMainLooper());
+
+              private int dp(int value) {
+                  return Math.round(
+                      value * getResources()
+                          .getDisplayMetrics().density
+                  );
+              }
+
+              @Override
+              protected void onCreate(Bundle saved) {
+                  super.onCreate(saved);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER_HORIZONTAL);
+                  root.setPadding(dp(24), dp(40), dp(24), dp(30));
+                  root.setBackgroundColor(Color.rgb(11,18,32));
+
+                  TextView brand = new TextView(this);
+                  brand.setText("XUPPIN");
+                  brand.setTextSize(30);
+                  brand.setTextColor(Color.rgb(34,211,238));
+                  brand.setTypeface(null, Typeface.BOLD);
+                  root.addView(brand);
+
+                  heading = new TextView(this);
+                  heading.setTextSize(23);
+                  heading.setTextColor(Color.WHITE);
+                  heading.setPadding(0, dp(30), 0, dp(10));
+                  root.addView(heading);
+
+                  description = new TextView(this);
+                  description.setTextSize(14);
+                  description.setTextColor(Color.LTGRAY);
+                  description.setPadding(0, 0, 0, dp(20));
+                  root.addView(description);
+
+                  emailField = makeField("Email address",
+                      InputType.TYPE_CLASS_TEXT |
+                      InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+                  root.addView(emailField);
+
+                  codeField = makeField("Six-digit email code",
+                      InputType.TYPE_CLASS_NUMBER);
+                  root.addView(codeField);
+
+                  passwordField = makeField("Create password",
+                      InputType.TYPE_CLASS_TEXT |
+                      InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  root.addView(passwordField);
+
+                  progress = new ProgressBar(this);
+                  progress.setVisibility(View.GONE);
+                  root.addView(progress);
+
+                  status = new TextView(this);
+                  status.setTextColor(Color.rgb(103,232,249));
+                  status.setGravity(Gravity.CENTER);
+                  status.setPadding(0, dp(12), 0, dp(12));
+                  root.addView(status);
+
+                  action = makeButton("Send verification code");
+                  root.addView(action);
+
+                  resend = makeButton("Resend code");
+                  root.addView(resend);
+
+                  action.setOnClickListener(v -> continueFlow());
+                  resend.setOnClickListener(v -> sendCode());
+
+                  setContentView(root);
+                  showStage(0);
+              }
+
+              private EditText makeField(String hint, int type) {
+                  EditText field = new EditText(this);
+                  field.setHint(hint);
+                  field.setSingleLine(true);
+                  field.setInputType(type);
+                  field.setTextColor(Color.WHITE);
+                  field.setHintTextColor(Color.GRAY);
+                  field.setTextSize(15);
+
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(Color.rgb(15,23,42));
+                  bg.setCornerRadius(dp(12));
+                  bg.setStroke(dp(1), Color.rgb(30,58,95));
+
+                  field.setBackground(bg);
+                  field.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+                  LinearLayout.LayoutParams params =
+                      new LinearLayout.LayoutParams(-1, -2);
+
+                  params.bottomMargin = dp(12);
+                  field.setLayoutParams(params);
+
+                  return field;
+              }
+
+              private Button makeButton(String label) {
+                  Button button = new Button(this);
+                  button.setText(label);
+                  button.setAllCaps(false);
+                  button.setTextColor(Color.WHITE);
+
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(Color.rgb(14,165,233));
+                  bg.setCornerRadius(dp(12));
+
+                  button.setBackground(bg);
+
+                  LinearLayout.LayoutParams params =
+                      new LinearLayout.LayoutParams(-1, dp(50));
+
+                  params.bottomMargin = dp(10);
+                  button.setLayoutParams(params);
+
+                  return button;
+              }
+
+              private void showStage(int value) {
+                  stage = value;
+
+                  emailField.setVisibility(
+                      stage == 0 ? View.VISIBLE : View.GONE
+                  );
+
+                  codeField.setVisibility(
+                      stage == 1 ? View.VISIBLE : View.GONE
+                  );
+
+                  passwordField.setVisibility(
+                      stage == 2 ? View.VISIBLE : View.GONE
+                  );
+
+                  resend.setVisibility(
+                      stage == 1 ? View.VISIBLE : View.GONE
+                  );
+
+                  if (stage == 0) {
+                      heading.setText("Create your account");
+                      description.setText(
+                          "Enter your email to receive a six-digit code."
+                      );
+                      action.setText("Send verification code");
+
+                  } else if (stage == 1) {
+                      heading.setText("Verify your email");
+                      description.setText(
+                          "Enter the six-digit code sent to " + email
+                      );
+                      action.setText("Verify code");
+
+                  } else {
+                      heading.setText("Create your password");
+                      description.setText(
+                          "Your email has been verified."
+                      );
+                      action.setText("Finish registration");
+                  }
+
+                  status.setText("");
+              }
+
+              private void continueFlow() {
+                  if (stage == 0) {
+                      sendCode();
+                  } else if (stage == 1) {
+                      verifyCode();
+                  } else {
+                      savePassword();
+                  }
+              }
+
+              private void setLoading(boolean loading) {
+                  progress.setVisibility(
+                      loading ? View.VISIBLE : View.GONE
+                  );
+                  action.setEnabled(!loading);
+                  resend.setEnabled(!loading);
+              }
+
+              private void sendCode() {
+                  String entered =
+                      emailField.getText().toString()
+                          .trim().toLowerCase();
+
+                  if (stage == 0) email = entered;
+
+                  if (!android.util.Patterns.EMAIL_ADDRESS
+                          .matcher(email).matches()) {
+                      emailField.setError("Enter a valid email");
+                      return;
+                  }
+
+                  setLoading(true);
+                  status.setText("Sending code...");
+
+                  executor.execute(() -> {
+                      SupabaseOtpAuth.Result result =
+                          SupabaseOtpAuth.sendCode(email);
+
+                      handler.post(() -> {
+                          setLoading(false);
+
+                          if (result.success) {
+                              showStage(1);
+                              status.setText(
+                                  "Code sent. Check your email."
+                              );
+                          } else {
+                              status.setText(result.message);
+                          }
+                      });
+                  });
+              }
+
+              private void verifyCode() {
+                  String code =
+                      codeField.getText().toString().trim();
+
+                  if (!code.matches("\\d{6}")) {
+                      codeField.setError(
+                          "Enter the six-digit code"
+                      );
+                      return;
+                  }
+
+                  setLoading(true);
+                  status.setText("Verifying code...");
+
+                  executor.execute(() -> {
+                      SupabaseOtpAuth.Result result =
+                          SupabaseOtpAuth.verifyCode(email, code);
+
+                      handler.post(() -> {
+                          setLoading(false);
+
+                          if (result.success &&
+                              result.accessToken != null &&
+                              !result.accessToken.isEmpty()) {
+
+                              accessToken = result.accessToken;
+                              showStage(2);
+                              status.setText("Email verified.");
+
+                          } else if (result.success) {
+                              status.setText(
+                                  "No login session was returned. " +
+                                  "Please try again."
+                              );
+                          } else {
+                              status.setText(result.message);
+                          }
+                      });
+                  });
+              }
+
+              private void savePassword() {
+                  String password =
+                      passwordField.getText().toString();
+
+                  if (password.length() < 6) {
+                      passwordField.setError(
+                          "Use at least six characters"
+                      );
+                      return;
+                  }
+
+                  setLoading(true);
+                  status.setText("Saving password...");
+
+                  executor.execute(() -> {
+                      SupabaseOtpAuth.Result result =
+                          SupabaseOtpAuth.setPassword(
+                              accessToken, password
+                          );
+
+                      handler.post(() -> {
+                          setLoading(false);
+
+                          if (result.success) {
+                              status.setText(
+                                  "Registration complete. " +
+                                  "You can now sign in."
+                              );
+                              action.setText("Back to login");
+                              action.setOnClickListener(
+                                  v -> finish()
+                              );
+                              resend.setVisibility(View.GONE);
+
+                          } else {
+                              status.setText(result.message);
+                          }
+                      });
+                  });
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  executor.shutdownNow();
+              }
+          }
+          EOF
+
+      - name: Register OTP screen in Android manifest
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+
+          activity = """
+                  <activity
+                      android:name=".nativeui.NativeOtpActivity"
+                      android:exported="false"
+                      android:label="XUPPIN Email Verification"
+                      android:theme="@style/AppTheme"
+                      android:windowSoftInputMode="adjustResize" />
+          """
+
+          if "NativeOtpActivity" not in s:
+              s = s.replace(
+                  "</application>",
+                  activity + "\n    </application>"
+              )
+              p.write_text(s)
+          PY
+
+      - name: Add Create Account button to native login
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path(
+            "android/app/src/main/java/app/xuppin/chat/nativeui/NativeLoginActivity.java"
+          )
+
+          s = p.read_text()
+
+          if "NativeOtpActivity" not in s:
+              s = s.replace(
+                  "import android.app.Activity;",
+                  "import android.app.Activity;\nimport android.content.Intent;"
+              )
+
+              anchor = "        card.addView(loginBtn);"
+
+              addition = """
+                  card.addView(loginBtn);
+
+                  Button createAccountBtn = new Button(this);
+                  createAccountBtn.setText("Create account with email code");
+                  createAccountBtn.setAllCaps(false);
+                  createAccountBtn.setOnClickListener(v ->
+                      startActivity(new Intent(
+                          NativeLoginActivity.this,
+                          NativeOtpActivity.class
+                      ))
+                  );
+
+                  LinearLayout.LayoutParams createParams =
+                      new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(50)
+                      );
+
+                  createParams.topMargin = dp(10);
+                  card.addView(createAccountBtn, createParams);
+              """
+
+              if anchor not in s:
+                  raise SystemExit(
+                    "Could not find login button insertion point."
+                  )
+
+              s = s.replace(anchor, addition, 1)
+              p.write_text(s)
+          PY
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Sync Android project
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: XUPPIN-Stage-7-Native-OTP-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+      - name: Create draft pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: feat/stage-7-native-email-otp
+          commit-message: "feat(android): add native email OTP"
+          title: "Stage 7: Native Email OTP"
+          body: |
+            Adds native Supabase email OTP registration.
+
+            Includes:
+            - Email OTP request
+            - Six-digit email verification
+            - Password setup after verification
+            - Native login screen entry point
+            - Android APK build
+
+            MainActivity remains the Capacitor launcher.
+          draft: true
