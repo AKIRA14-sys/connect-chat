@@ -1,5 +1,5 @@
 
-name: XUPPIN Stage 8 - Native Navigation
+name: XUPPIN Stage 8.1 - Fix OTP Navigation
 
 on:
   workflow_dispatch:
@@ -14,18 +14,12 @@ permissions:
   pull-requests: write
 
 jobs:
-  stage-8:
+  fix-otp-navigation:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -33,166 +27,10 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Create native home screen
-        shell: bash
-        run: |
-          DIR="android/app/src/main/java/app/xuppin/chat/nativeui"
-          mkdir -p "$DIR"
-
-          cat > "$DIR/NativeHomeActivity.java" <<'EOF'
-          package app.xuppin.chat.nativeui;
-
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.graphics.Color;
-          import android.graphics.Typeface;
-          import android.view.Gravity;
-          import android.widget.Button;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-
-          public class NativeHomeActivity extends Activity {
-
-              private int dp(int value) {
-                  return Math.round(
-                      value * getResources().getDisplayMetrics().density
-                  );
-              }
-
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-
-                  String email = getIntent().getStringExtra("email");
-                  String token = getIntent().getStringExtra("access_token");
-
-                  boolean validSession =
-                      token != null && !token.isEmpty();
-
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setGravity(Gravity.CENTER);
-                  root.setPadding(dp(28), dp(32), dp(28), dp(32));
-                  root.setBackgroundColor(Color.rgb(11, 18, 32));
-
-                  TextView brand = new TextView(this);
-                  brand.setText("XUPPIN");
-                  brand.setTextColor(Color.rgb(34, 211, 238));
-                  brand.setTextSize(30);
-                  brand.setTypeface(null, Typeface.BOLD);
-                  brand.setGravity(Gravity.CENTER);
-                  root.addView(brand);
-
-                  TextView heading = new TextView(this);
-                  heading.setText(
-                      validSession ? "Welcome to XUPPIN" : "Session unavailable"
-                  );
-                  heading.setTextColor(Color.WHITE);
-                  heading.setTextSize(24);
-                  heading.setTypeface(null, Typeface.BOLD);
-                  heading.setGravity(Gravity.CENTER);
-                  heading.setPadding(0, dp(35), 0, dp(12));
-                  root.addView(heading);
-
-                  TextView account = new TextView(this);
-                  account.setText(
-                      validSession
-                          ? "Signed in as\n" + (email == null ? "" : email)
-                          : "Please return to the login screen and sign in again."
-                  );
-                  account.setTextColor(Color.LTGRAY);
-                  account.setTextSize(15);
-                  account.setGravity(Gravity.CENTER);
-                  root.addView(account);
-
-                  TextView information = new TextView(this);
-                  information.setText(
-                      "Your native account screen is connected. " +
-                      "Messaging and calls will be connected in later stages."
-                  );
-                  information.setTextColor(Color.rgb(148, 163, 184));
-                  information.setTextSize(14);
-                  information.setGravity(Gravity.CENTER);
-                  information.setPadding(0, dp(28), 0, dp(28));
-                  root.addView(information);
-
-                  Button back = new Button(this);
-                  back.setText("Return to sign in");
-                  back.setAllCaps(false);
-                  back.setOnClickListener(v -> finish());
-
-                  root.addView(back, new LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT,
-                      dp(52)
-                  ));
-
-                  setContentView(root);
-              }
-          }
-          EOF
-
-      - name: Connect native password login to home
+      - name: Restore correct OTP send-code flow
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
-
-          p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/NativeLoginActivity.java")
-          s = p.read_text()
-
-          if "import android.content.Intent;" not in s:
-              s = s.replace(
-                  "import android.app.Activity;",
-                  "import android.app.Activity;\nimport android.content.Intent;",
-                  1
-              )
-
-          pattern = r'if\s*\(result\.success\)\s*\{.*?\}\s*else\s*\{'
-
-          replacement = """if (result.success &&
-                                  result.accessToken != null &&
-                                  !result.accessToken.isEmpty()) {
-
-                              Intent home = new Intent(
-                                  NativeLoginActivity.this,
-                                  NativeHomeActivity.class
-                              );
-                              home.putExtra("access_token", result.accessToken);
-                              home.putExtra("email", result.email);
-                              startActivity(home);
-                              finish();
-
-                          } else if (result.success) {
-                              statusText.setText(
-                                  "Login succeeded, but no session token was returned."
-                              );
-                          } else {"""
-
-          s, count = re.subn(
-              pattern,
-              lambda match: replacement,
-              s,
-              count=1,
-              flags=re.DOTALL
-          )
-
-          if count != 1:
-              raise SystemExit(
-                  "Could not safely locate the native login success section."
-              )
-
-          p.write_text(s)
-          print("Native login navigation updated successfully.")
-          PY
-
-      - name: Connect OTP registration to home
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
 
           p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/NativeOtpActivity.java")
           s = p.read_text()
@@ -204,98 +42,179 @@ jobs:
                   1
               )
 
-          pattern = r'if\s*\(result\.success\)\s*\{.*?\}\s*else\s*\{'
+          start = s.find("    private void sendCode()")
+          end = s.find("    private void verifyCode()", start)
 
-          replacement = """if (result.success) {
-                              Intent home = new Intent(
-                                  NativeOtpActivity.this,
-                                  NativeHomeActivity.class
-                              );
-                              home.putExtra("access_token", accessToken);
-                              home.putExtra("email", email);
-                              startActivity(home);
-                              finish();
+          if start == -1 or end == -1:
+              raise SystemExit("Could not safely locate OTP send and verify methods.")
 
-                          } else {"""
+          send_code = '''    private void sendCode() {
+              String entered =
+                  emailField.getText().toString()
+                      .trim().toLowerCase();
 
-          s, count = re.subn(
-              pattern,
-              lambda match: replacement,
-              s,
-              count=1,
-              flags=re.DOTALL
-          )
+              if (stage == 0) email = entered;
 
-          if count != 1:
-              raise SystemExit(
-                  "Could not safely locate the OTP registration success section."
-              )
+              if (!android.util.Patterns.EMAIL_ADDRESS
+                      .matcher(email).matches()) {
+                  emailField.setError("Enter a valid email");
+                  return;
+              }
+
+              setLoading(true);
+              status.setText("Sending code...");
+
+              executor.execute(() -> {
+                  SupabaseOtpAuth.Result result =
+                      SupabaseOtpAuth.sendCode(email);
+
+                  handler.post(() -> {
+                      setLoading(false);
+
+                      if (result.success) {
+                          showStage(1);
+                          status.setText(
+                              "Code sent. Check your email."
+                          );
+                      } else {
+                          status.setText(result.message);
+                      }
+                  });
+              });
+          }
+
+          '''
+
+          s = s[:start] + send_code + s[end:]
 
           p.write_text(s)
-          print("OTP registration navigation updated successfully.")
+          print("OTP send-code flow restored.")
           PY
 
-      - name: Register native home screen
+      - name: Connect completed OTP registration to native home
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
-          p = Path("android/app/src/main/AndroidManifest.xml")
+          p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/NativeOtpActivity.java")
           s = p.read_text()
 
-          if "NativeHomeActivity" not in s:
-              activity = """
-                  <activity
-                      android:name=".nativeui.NativeHomeActivity"
-                      android:exported="false"
-                      android:label="XUPPIN Home"
-                      android:theme="@style/AppTheme" />
-              """
+          start = s.find("    private void savePassword()")
+          end = s.find("    @Override", start)
 
-              if "</application>" not in s:
-                  raise SystemExit(
-                      "Could not find the application section in AndroidManifest.xml."
-                  )
+          if start == -1 or end == -1:
+              raise SystemExit("Could not safely locate the password registration method.")
 
-              s = s.replace(
-                  "</application>",
-                  activity + "\n    </application>",
-                  1
-              )
+          save_password = '''    private void savePassword() {
+              String password =
+                  passwordField.getText().toString();
+
+              if (password.length() < 6) {
+                  passwordField.setError(
+                      "Use at least six characters"
+                  );
+                  return;
+              }
+
+              setLoading(true);
+              status.setText("Saving password...");
+
+              executor.execute(() -> {
+                  SupabaseOtpAuth.Result result =
+                      SupabaseOtpAuth.setPassword(
+                          accessToken, password
+                      );
+
+                  handler.post(() -> {
+                      setLoading(false);
+
+                      if (result.success) {
+                          Intent home = new Intent(
+                              NativeOtpActivity.this,
+                              NativeHomeActivity.class
+                          );
+                          home.putExtra("access_token", accessToken);
+                          home.putExtra("email", email);
+                          startActivity(home);
+                          finish();
+
+                      } else {
+                          status.setText(result.message);
+                      }
+                  });
+              });
+          }
+
+          '''
+
+          s = s[:start] + save_password + s[end:]
 
           p.write_text(s)
-          print("Native home screen registered successfully.")
+          print("Completed OTP registration now opens native home.")
           PY
 
-      - name: Build web application
-        run: npm run build
+      - name: Verify required navigation
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/java/app/xuppin/chat/nativeui/NativeOtpActivity.java")
+          s = p.read_text()
+
+          checks = {
+              "OTP sends verification code": "SupabaseOtpAuth.sendCode(email)",
+              "OTP displays verification stage": "showStage(1)",
+              "OTP verifies six-digit code": "SupabaseOtpAuth.verifyCode(email, code)",
+              "Password is saved after verification": "SupabaseOtpAuth.setPassword(",
+              "Home opens after registration": "NativeHomeActivity.class",
+              "Session token is passed": 'putExtra("access_token", accessToken)',
+          }
+
+          for label, value in checks.items():
+              if value not in s:
+                  raise SystemExit("FAILED: " + label)
+              print("PASS: " + label)
+
+          send_start = s.index("    private void sendCode()")
+          verify_start = s.index("    private void verifyCode()", send_start)
+          send_method = s[send_start:verify_start]
+
+          if "NativeHomeActivity.class" in send_method:
+              raise SystemExit("FAILED: Home must not open when only sending the code.")
+
+          print("PASS: Sending a code does not open home.")
+          PY
+
+      - name: Install dependencies and validate web build
+        run: |
+          npm ci
+          npm run build
 
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Compile Android Java only (no APK)
+      - name: Compile Android Java (no APK)
         working-directory: android
         run: ./gradlew --no-daemon :app:compileDebugJavaWithJavac
 
-      - name: Create draft pull request
+      - name: Create correction pull request
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          branch: feat/stage-8-native-auth-navigation
-          commit-message: "feat(android): connect native auth to home"
-          title: "Stage 8: Native Authentication Navigation"
+          branch: fix/stage-8-otp-navigation
+          commit-message: "fix(android): correct OTP registration navigation"
+          title: "Fix Stage 8 OTP Registration Navigation"
           body: |
-            ## Stage 8
+            Correct the Stage 8 OTP navigation issue.
 
-            - Add NativeHomeActivity.
-            - Route successful native password login to home.
-            - Route successful OTP registration to home.
-            - Register NativeHomeActivity in AndroidManifest.
-            - Validate web build and Android Java compilation.
+            - Restore the email code sending and verification stages.
+            - Keep the six-digit OTP verification flow.
+            - Save the password after successful verification.
+            - Open native home only after registration succeeds.
+            - Preserve the existing password login navigation.
+            - Preserve the existing website launcher.
 
-            No APK is built by this workflow.
-
-            MainActivity and the existing Capacitor website launcher
-            remain unchanged.
+            Android Java compilation is checked.
+            No APK is built.
           draft: true
           delete-branch: true
