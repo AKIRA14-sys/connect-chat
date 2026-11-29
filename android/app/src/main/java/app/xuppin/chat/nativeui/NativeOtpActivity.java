@@ -1,6 +1,7 @@
 package app.xuppin.chat.nativeui;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -243,10 +244,15 @@ public class NativeOtpActivity extends Activity {
                 setLoading(false);
 
                 if (result.success) {
-                    showStage(1);
-                    status.setText(
-                        "Code sent. Check your email."
+                    Intent home = new Intent(
+                        NativeOtpActivity.this,
+                        NativeHomeActivity.class
                     );
+                    home.putExtra("access_token", accessToken);
+                    home.putExtra("email", email);
+                    startActivity(home);
+                    finish();
+
                 } else {
                     status.setText(result.message);
                 }

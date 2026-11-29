@@ -270,12 +270,24 @@ public class NativeLoginActivity extends Activity {
                     @Override
                     public void run() {
                         setLoading(false);
-                        if (result.success) {
-                            statusText.setText("Signed in as " + result.email);
-                            Toast.makeText(NativeLoginActivity.this,
-                                    "Login successful", Toast.LENGTH_LONG).show();
-                            // Next stages will navigate to native home / chats
-                        } else {
+                        if (result.success &&
+                        result.accessToken != null &&
+                        !result.accessToken.isEmpty()) {
+
+                    Intent home = new Intent(
+                        NativeLoginActivity.this,
+                        NativeHomeActivity.class
+                    );
+                    home.putExtra("access_token", result.accessToken);
+                    home.putExtra("email", result.email);
+                    startActivity(home);
+                    finish();
+
+                } else if (result.success) {
+                    statusText.setText(
+                        "Login succeeded, but no session token was returned."
+                    );
+                } else {
                             statusText.setText(result.message);
                             Toast.makeText(NativeLoginActivity.this,
                                     result.message, Toast.LENGTH_LONG).show();
